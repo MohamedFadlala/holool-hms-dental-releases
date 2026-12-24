@@ -1,0 +1,45 @@
+name: Assemble verified release files
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: Numeric dental version
+        required: true
+      windows_sha256:
+        description: SHA-256 of the original Windows installer
+        required: true
+      mint_sha256:
+        description: SHA-256 of the original Mint archive
+        required: true
+permissions:
+  contents: write
+jobs:
+  assemble:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - name: Verify both builds before attaching them to the drafts
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          VERSION: ${{ inputs.version }}
+          WINDOWS_HASH: ${{ inputs.windows_sha256 }}
+          MINT_HASH: ${{ inputs.mint_sha256 }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          [[ "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          [[ "$WINDOWS_HASH" =~ ^[0-9a-f]{64}$ && "$MINT_HASH" =~ ^[0-9a-f]{64}$ ]]
+          staging="transfer-${VERSION//./}"
+          for tag in "$staging" "v$VERSION" "linux-v$VERSION"; do
+            [[ $(gh release view "$tag" --json isDraft --jq .isDraft) == true ]]
+          done
+          win="Holool-HMS-$VERSION-Setup.exe"
+          mint="Holool-HMS-Mint-$VERSION-x64.tar.gz"
+          gh release download "$staging" --dir parts --pattern '*.part???'
+          cat parts/"$win".part??? > "$win"
+          cat parts/"$mint".part??? > "$mint"
+          printf '%s  %s\n' "$WINDOWS_HASH" "$win" "$MINT_HASH" "$mint" | sha256sum --check
+          gh release upload "linux-v$VERSION" "$mint"
+          gh release upload "v$VERSION" "$win"
